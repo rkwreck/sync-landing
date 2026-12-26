@@ -6,7 +6,16 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "build": "node scripts/build.mjs",
-    "test": "node --test"
+    "test": "node --test",
+    "audit:frontend": "node scripts/audit-frontend.mjs",
+    "audit:repository": "node scripts/audit-repository.mjs",
+    "update:disposable-domains": "node scripts/update-disposable-domains.mjs"
   },
-  "engines": { "node": ">=20" }
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@vercel/firewall": "1.2.6",
+    "validator": "13.15.35"
+  }
 }

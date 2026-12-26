@@ -1,13 +1,13 @@
+import { parseContact, INVALID_CONTACT_MESSAGE } from './contact.js';
+
 const dialog = document.querySelector('#waitlist-dialog');
-const privacy = document.querySelector('#privacy-dialog');
 const form = document.querySelector('#waitlist-form');
 const contact = document.querySelector('#contact');
 const error = document.querySelector('#form-error');
 const submit = form.querySelector('[type=submit]');
 let opener;
 let submitted = false;
-let toastTimer;
-document.querySelector('#year').textContent = new Date().getFullYear();
+let retryAt = 0;
 document.querySelectorAll('[data-join]').forEach(button => button.addEventListener('click', () => {
   opener = button;
   dialog.showModal();
@@ -15,23 +15,13 @@ document.querySelectorAll('[data-join]').forEach(button => button.addEventListen
 }));
 document.querySelectorAll('[data-close]').forEach(button => button.addEventListener('click', () => button.closest('dialog').close()));
 dialog.addEventListener('close', () => opener?.focus());
-for (const modal of [dialog, privacy]) modal.addEventListener('click', event => {
+for (const modal of [dialog]) modal.addEventListener('click', event => {
   const rect = modal.getBoundingClientRect();
   if (event.target === modal && (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom)) modal.close();
 });
-document.querySelector('#privacy-open').addEventListener('click', () => privacy.showModal());
-document.querySelector('#form-privacy').addEventListener('click', () => privacy.showModal());
-form.addEventListener('change', event => {
-  if (event.target.name !== 'method') return;
-  const email = event.target.value === 'email';
-  contact.type = email ? 'email' : 'tel';
-  contact.autocomplete = email ? 'email' : 'tel';
-  contact.placeholder = email ? 'you@example.com' : '+1 555 123 4567';
-  contact.value = '';
-  contact.maxLength = email ? 254 : 30;
-  document.querySelector('#contact-label').textContent = email ? 'Email address' : 'Phone number (include country code)';
+contact.addEventListener('input', () => {
+  contact.removeAttribute('aria-invalid');
   error.hidden = true;
-  contact.focus();
 });
 form.addEventListener('submit', async event => {
   event.preventDefault();
@@ -40,9 +30,10 @@ form.addEventListener('submit', async event => {
   values.name = values.name.trim();
   values.contact = values.contact.trim();
   error.hidden = true;
-  if (!values.name || (values.method === 'phone' && !/^\+[1-9]\d{6,14}$/.test(values.contact.replace(/[\s().-]/g, '')))) {
-    error.textContent = !values.name ? 'Please enter your name.' : 'Please include your country code, for example +1 555 123 4567.';
+  if (!values.name || !parseContact(values.contact) || Date.now() < retryAt) {
+    error.textContent = INVALID_CONTACT_MESSAGE;
     error.hidden = false;
+    if (values.name) contact.setAttribute('aria-invalid', 'true');
     (!values.name ? document.querySelector('#name') : contact).focus();
     return;
   }
@@ -50,7 +41,11 @@ form.addEventListener('submit', async event => {
   form.setAttribute('aria-busy', 'true');
   document.querySelector('#submit-label').textContent = 'Saving your spot…';
   try {
-    const response = await fetch('/api/waitlist', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(values), signal: AbortSignal.timeout(25000) });
+    const response = await fetch('/api/waitlist', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(values), signal: AbortSignal.timeout(35000) });
+    if (response.status === 429 || response.status === 503) {
+      const retrySeconds = Number(response.headers.get('Retry-After'));
+      if (Number.isFinite(retrySeconds) && retrySeconds > 0) retryAt = Date.now() + Math.min(retrySeconds, 60) * 1000;
+    }
     const result = await response.json();
     if (!response.ok || result.ok !== true) throw new Error(result.error || 'We couldn’t save your spot. Please try again.');
     submitted = true;
@@ -61,16 +56,12 @@ form.addEventListener('submit', async event => {
     dialog.removeAttribute('aria-labelledby');
     document.querySelector('#success-view button').focus();
     form.reset();
-    const toast = document.querySelector('#toast');
-    toast.hidden = false;
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { toast.hidden = true; }, 6000);
-  } catch (cause) {
-    error.textContent = cause.name === 'TimeoutError' ? 'This is taking a little longer. Please try again.' : cause.message === 'Failed to fetch' ? 'Check your connection and try again.' : cause.message;
+  } catch {
+    error.textContent = INVALID_CONTACT_MESSAGE;
     error.hidden = false;
   } finally {
     submit.disabled = false;
     form.removeAttribute('aria-busy');
-    document.querySelector('#submit-label').textContent = 'Save my spot';
+    document.querySelector('#submit-label').textContent = 'Join the waitlist';
   }
 });
